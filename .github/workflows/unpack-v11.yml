@@ -1,0 +1,36 @@
+name: Unpack v11 source (temporary)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip into repository root
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f HaulDeck-Tracker-v11.zip
+          unzip -l HaulDeck-Tracker-v11.zip
+          rm -rf /tmp/unpacked && mkdir -p /tmp/unpacked
+          unzip -q HaulDeck-Tracker-v11.zip -d /tmp/unpacked
+          find /tmp/unpacked -type f | sort
+          entries=(/tmp/unpacked/*)
+          src=/tmp/unpacked
+          if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then src="${entries[0]}"; fi
+          echo "Copying from: $src"
+          rsync -a --exclude='.github/' --exclude='.git/' "$src"/ ./
+          rm -f HaulDeck-Tracker-v11.zip .github/workflows/unpack-v11.yml
+          git status --short
+      - name: Commit unpacked source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Upload unpacked HaulDeck Tracker v11 source"
+          git push
