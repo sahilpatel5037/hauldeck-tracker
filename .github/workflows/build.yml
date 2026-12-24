@@ -13,6 +13,7 @@ jobs:
           Invoke-WebRequest -Uri "https://hauldeck.pages.dev/hauldeck-tracker.zip" -OutFile "hauldeck-tracker.zip"
           Expand-Archive -Path "hauldeck-tracker.zip" -DestinationPath "src" -Force
           Get-ChildItem -Recurse src | Select-Object -First 100 -ExpandProperty FullName
+          Get-ChildItem -Path src -Recurse -Include build-exe.bat,requirements.txt | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName }
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -23,15 +24,31 @@ jobs:
         shell: pwsh
         run: |
           $spec = Get-ChildItem -Path src -Recurse -Filter "HaulDeck-Tracker.spec" | Select-Object -First 1
-          if (-not $spec) { throw "HaulDeck-Tracker.spec not found" }
-          Write-Host "Spec: $($spec.FullName)"
+          $main = Get-ChildItem -Path src -Recurse -Filter "main.py" | Select-Object -First 1
+          if (-not $spec -and -not $main) { throw "Neither HaulDeck-Tracker.spec nor main.py found" }
+          $workDir = if ($spec) { $spec.DirectoryName } else { $main.DirectoryName }
+          Write-Host "Work dir: $workDir"
           python -m pip install --upgrade pip
           pip install pyinstaller pypresence
-          Push-Location $spec.DirectoryName
-          pyinstaller HaulDeck-Tracker.spec
+          $req = Join-Path $workDir "requirements.txt"
+          if (Test-Path $req) { pip install -r $req }
+          Push-Location $workDir
+          if ($spec) {
+            pyinstaller HaulDeck-Tracker.spec
+          } else {
+            $args = @("--onefile", "--noconsole", "--name", "HaulDeck-Tracker")
+            if (Test-Path "hauldeck.ico") { $args += @("--icon", "hauldeck.ico") }
+            foreach ($f in @("logo.png", "config.json", "hauldeck.ico")) {
+              if (Test-Path $f) { $args += @("--add-data", "$f;.") }
+            }
+            $args += "main.py"
+            Write-Host "pyinstaller $($args -join ' ')"
+            pyinstaller @args
+          }
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
           Pop-Location
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\dist" | Out-Null
-          Copy-Item -Path (Join-Path $spec.DirectoryName "dist\HaulDeck-Tracker.exe") -Destination "$env:GITHUB_WORKSPACE\dist\HaulDeck-Tracker.exe" -Force
+          Copy-Item -Path (Join-Path $workDir "dist\HaulDeck-Tracker.exe") -Destination "$env:GITHUB_WORKSPACE\dist\HaulDeck-Tracker.exe" -Force
           Get-Item "$env:GITHUB_WORKSPACE\dist\HaulDeck-Tracker.exe"
 
       - name: Upload exe artifact
