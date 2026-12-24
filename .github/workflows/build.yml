@@ -2,18 +2,14 @@ name: Build HaulDeck Tracker
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Download and extract source
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri "https://hauldeck.pages.dev/hauldeck-tracker.zip" -OutFile "hauldeck-tracker.zip"
-          Expand-Archive -Path "hauldeck-tracker.zip" -DestinationPath "src" -Force
-          Get-ChildItem -Recurse src | Select-Object -First 100 -ExpandProperty FullName
-          Get-ChildItem -Path src -Recurse -Include build-exe.bat,requirements.txt | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName }
+      - uses: actions/checkout@v4
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -23,61 +19,30 @@ jobs:
       - name: Install dependencies and build exe
         shell: pwsh
         run: |
-          $spec = Get-ChildItem -Path src -Recurse -Filter "HaulDeck-Tracker.spec" | Select-Object -First 1
-          $main = Get-ChildItem -Path src -Recurse -Filter "main.py" | Select-Object -First 1
-          if (-not $spec -and -not $main) { throw "Neither HaulDeck-Tracker.spec nor main.py found" }
-          $workDir = if ($spec) { $spec.DirectoryName } else { $main.DirectoryName }
-          Write-Host "Work dir: $workDir"
           python -m pip install --upgrade pip
           pip install pyinstaller pypresence
-          $req = Join-Path $workDir "requirements.txt"
-          if (Test-Path $req) { pip install -r $req }
-          Push-Location $workDir
-          if ($spec) {
-            pyinstaller HaulDeck-Tracker.spec
-          } else {
-            $args = @("--onefile", "--noconsole", "--name", "HaulDeck-Tracker")
-            if (Test-Path "hauldeck.ico") { $args += @("--icon", "hauldeck.ico") }
-            foreach ($f in @("logo.png", "config.json", "hauldeck.ico")) {
-              if (Test-Path $f) { $args += @("--add-data", "$f;.") }
-            }
-            $args += "main.py"
-            Write-Host "pyinstaller $($args -join ' ')"
-            pyinstaller @args
-          }
+          if (Test-Path requirements.txt) { pip install -r requirements.txt }
+          pyinstaller --noconfirm --clean HaulDeck-Tracker.spec
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
-          Pop-Location
-          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\dist" | Out-Null
-          Copy-Item -Path (Join-Path $workDir "dist\HaulDeck-Tracker.exe") -Destination "$env:GITHUB_WORKSPACE\dist\HaulDeck-Tracker.exe" -Force
-          Get-Item "$env:GITHUB_WORKSPACE\dist\HaulDeck-Tracker.exe"
-
-      - name: Upload exe artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: HaulDeck-Tracker
-          path: dist/HaulDeck-Tracker.exe
-          if-no-files-found: error
+          Get-Item dist\HaulDeck-Tracker.exe
 
       - name: Build Inno Setup installer if available
         shell: pwsh
-        continue-on-error: true
         run: |
-          $iss = Get-ChildItem -Path src -Recurse -Filter "HaulDeck-Tracker-Setup.iss" | Select-Object -First 1
-          if (-not $iss) { Write-Host "Installer script not found, skipping"; exit 0 }
-          Write-Host "Installer script: $($iss.FullName)"
-          choco install innosetup -y --no-progress
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
-          Push-Location $iss.Directory.Parent.FullName
-          & $iscc $iss.FullName
-          Pop-Location
-          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\installer-output" | Out-Null
-          Get-ChildItem -Path src -Recurse -Filter "*Setup*.exe" | ForEach-Object { Copy-Item $_.FullName "$env:GITHUB_WORKSPACE\installer-output\" -Force }
-          Get-ChildItem "$env:GITHUB_WORKSPACE\installer-output"
+          $iss = Get-ChildItem -Path installer -Recurse -Filter *.iss -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iss) { Write-Host "No Inno Setup script found; skipping installer."; exit 0 }
+          choco install innosetup --no-progress -y
+          $iscc = Get-ChildItem "C:\Program Files (x86)\Inno Setup*", "C:\Program Files\Inno Setup*" -Recurse -Filter ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found after installing Inno Setup" }
+          & $iscc.FullName $iss.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $setup = Get-ChildItem -Recurse -Filter *Setup*.exe | Where-Object { $_.FullName -notmatch '\\dist\\HaulDeck-Tracker.exe$' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($setup) { Copy-Item $setup.FullName -Destination dist\ -Force; Get-Item "dist\$($setup.Name)" }
 
-      - name: Upload setup artifact
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HaulDeck-Tracker-Setup
-          path: installer-output/*.exe
-          if-no-files-found: ignore
+          name: HaulDeck-Tracker-Windows
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 30
