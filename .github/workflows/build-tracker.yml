@@ -23,6 +23,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyinstaller pypresence
       - name: Run tests
+        
         run: |
           python tests/test_tracker.py
           python tests/test_autodetect.py
@@ -62,3 +63,7 @@ jobs:
             dist/HaulDeck-Tracker.exe
             dist-installer/HaulDeck-Tracker-Setup.exe
             SHA256SUMS.txt
+env:
+          PYTHONUTF8: "1"
+
+
