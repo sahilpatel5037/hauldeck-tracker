@@ -64,8 +64,13 @@ buf[1564] = 1                   # isCargoLoaded
 struct.pack_into("<I", buf, 100, 572)          # plannedDistanceKm
 struct.pack_into("<Q", buf, 4000, 2850)        # jobIncome
 struct.pack_into("<q", buf, 4208, 2900)        # deliveredRevenue
-struct.pack_into("<f", buf, 1476, 565.5)       # deliveredDistanceKm
-struct.pack_into("<f", buf, 964, 22.2)         # speed m/s
+struct.pack_into("<f", buf, 1460, 565.5)       # deliveredDistanceKm
+struct.pack_into("<f", buf, 948, 22.2)         # speed m/s
+struct.pack_into("<f", buf, 1000, 412.5)       # fuel litres
+struct.pack_into("<f", buf, 704, 600)          # fuel capacity
+struct.pack_into("<f", buf, 1056, 125430)      # odometer km
+struct.pack_into("<f", buf, 1060, 250000)      # route distance m
+struct.pack_into("<f", buf, 1468, 0.012)       # cargo damage
 for off, text in [(2364, "Scania"), (2492, "S"), (2620, "Machinery"),
                   (2748, "Warsaw"), (2876, "Agrominta"),
                   (3004, "Berlin"), (3132, "Tradeaux")]:
@@ -75,6 +80,9 @@ assert snap["sdk_active"] and snap["on_job"] and snap["cargo"] == "Machinery"
 assert snap["city_src"] == "Berlin" and snap["city_dst"] == "Warsaw"
 assert snap["planned_distance_km"] == 572 and snap["job_income"] == 2850
 assert abs(snap["speed_kmh"] - 79.92) < 0.1
+assert snap["fuel_litres"] == 412.5 and snap["fuel_capacity_litres"] == 600
+assert snap["odometer_km"] == 125430 and snap["route_distance_km"] == 250
+assert abs(snap["cargo_damage"] - 0.012) < 0.0001
 print("PASS 4 telemetry parser:", snap["city_src"], "→", snap["city_dst"],
       snap["cargo"], snap["truck_brand"], snap["truck_name"])
 
@@ -322,11 +330,13 @@ assert abs(snap_pos["heading"] - 90.0) < 0.001
 from hauldeck.client import position_payload, upload_position
 assert position_payload(snap_pos)["privacy"] == "private"  # default
 assert position_payload(snap_pos, privacy="bogus")["privacy"] == "private"
+snap_pos["on_job"] = True
 pp = position_payload(snap_pos, privacy="vtc", server="Europe 1")
-assert pp == {"x": 12345.5, "z": -6789.25, "heading": 90.0, "speed": 79.9,
-              "route": "Berlin → Warsaw", "cargo": "Machinery",
-              "game": "", "truck": "", "trailer": "",
-              "server": "Europe 1", "privacy": "vtc", "simulator": False}, pp
+assert pp["x"] == 12345.5 and pp["z"] == -6789.25 and pp["heading"] == 90.0
+assert pp["route"] == "Berlin → Warsaw" and pp["cargo"] == "Machinery"
+assert pp["onJob"] is True and pp["from"] == "Berlin" and pp["to"] == "Warsaw"
+assert pp["server"] == "Europe 1" and pp["privacy"] == "vtc"
+assert pp["simulator"] is False
 sim_snap = simulator.fake_snapshot(0.5)
 assert sim_snap["x"] and sim_snap["z"] and sim_snap["heading"] == 90.0
 received_pos = {}
@@ -383,3 +393,75 @@ finally:
     tracker_main.CONFIG_PATH = _old_path
 print("PASS 11 live status private by default: RPC off, RPC/live-map "
       "private, old public config migrated once, user choice respected")
+
+
+# 12) Real-time sync: 5s default, migration, retry queue + dedupe key
+assert tracker_main.DEFAULTS["live_map_interval_sec"] == 5
+_old_cfg, _old_pending = tracker_main.CONFIG_PATH, tracker_main.PENDING_PATH
+try:
+    with tempfile.TemporaryDirectory() as _td:
+        tracker_main.CONFIG_PATH = _os.path.join(_td, "config.json")
+        tracker_main.PENDING_PATH = _os.path.join(_td, "pending.json")
+        json.dump({"live_map_interval_sec": 10,
+                   "live_status_privacy_v1": True},
+                  open(tracker_main.CONFIG_PATH, "w"))
+        _cfg = tracker_main.load_config()
+        assert _cfg["live_map_interval_sec"] == 5
+        _cfg["live_map_interval_sec"] = 10
+        tracker_main.save_config(_cfg)
+        assert tracker_main.load_config()["live_map_interval_sec"] == 10
+        _job = {"id": 99, "created_at": "2026-12-25T00:00:00+00:00",
+                "city_src": "Berlin", "city_dst": "Warsaw",
+                "cargo": "Machinery", "distance_km": 565,
+                "income": 2900}
+        assert tracker_main.queue_pending_job(_job) is True
+        assert tracker_main.queue_pending_job(_job) is False
+        _sent = []
+        _orig_upload = tracker_main.upload_job
+        tracker_main.upload_job = lambda job, key, base: (
+            _sent.append(job) or (201, {"ok": True}))
+        try:
+            assert tracker_main.flush_pending_uploads(
+                {"tracker_api_key": "hdtrk_test", "auto_upload": True},
+                log=lambda *a: None) == 1
+        finally:
+            tracker_main.upload_job = _orig_upload
+        assert tracker_main._load_pending() == []
+        from hauldeck.client import job_payload as _jp
+        assert _jp(_job)["clientJobId"].startswith("local-99-")
+finally:
+    tracker_main.CONFIG_PATH, tracker_main.PENDING_PATH = _old_cfg, _old_pending
+print("PASS 12 real-time sync: 5s default + one-time migration, "
+      "retry queue dedupes and flushes, clientJobId stable")
+
+# 13) Bundled SCS plugin auto-install + update check
+from hauldeck import installer as _installer
+assert _installer._sha256(_installer.bundled_dll_path()) == \
+    _installer.PLUGIN_SHA256
+with tempfile.TemporaryDirectory() as _td:
+    _game = _os.path.join(_td, "Euro Truck Simulator 2")
+    _os.makedirs(_os.path.join(_game, "bin", "win_x64"))
+    open(_os.path.join(_game, "bin", "win_x64", "eurotrucks2.exe"),
+         "wb").close()
+    _ok, _msg = _installer.install_plugin(_game)
+    assert _ok and "auto-installed" in _msg, _msg
+    _dest = _os.path.join(_game, "bin", "win_x64", "plugins",
+                          "scs-telemetry.dll")
+    assert _installer._sha256(_dest) == _installer.PLUGIN_SHA256
+    # Existing plugin is never overwritten.
+    open(_dest, "wb").write(b"existing-plugin")
+    _ok, _msg = _installer.install_plugin(_game)
+    assert _ok and "already installed" in _msg, _msg
+    assert open(_dest, "rb").read() == b"existing-plugin"
+from hauldeck.client import check_update, TRACKER_VERSION
+assert TRACKER_VERSION == "1.7"
+class _Resp:
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self): return json.dumps(
+        {"version": "9.9", "download": "https://example.test/x.exe"}
+    ).encode()
+assert check_update(opener=lambda req, timeout=10: _Resp()) == \
+    ("9.9", "https://example.test/x.exe")
+print("PASS 13 bundled SCS plugin auto-install (hash verified, existing "
+      "plugin kept) + update check")

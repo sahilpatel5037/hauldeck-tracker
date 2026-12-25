@@ -17,8 +17,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hauldeck import core, simulator
-from hauldeck.client import upload_job, upload_position, test_key, DEFAULT_API
-from hauldeck.installer import install_plugin
+from hauldeck.client import (upload_job, upload_position, test_key,
+                             check_update, TRACKER_VERSION, DEFAULT_API)
+from hauldeck.installer import install_plugin, auto_install_plugin
 from hauldeck.paths import data_dir, resource_path
 
 BASE = data_dir()  # %APPDATA%\HaulDeck Tracker when frozen/installed
@@ -37,8 +38,9 @@ DEFAULTS = {"driver_name": "", "discord_webhook_url": "",
             "live_map_privacy": "private", "live_map_server": "",
             "ats_folder": "", "detect_dlc": True, "detect_mods": True,
             "server_mode": "auto", "units": "metric",
-            "auto_upload": True, "live_map_interval_sec": 10,
-            "speed_limit_warning": True, "rpc_show_server": False,
+            "auto_upload": True, "live_map_interval_sec": 5,
+            "speed_limit_warning": True, "job_alerts": True,
+            "rpc_show_server": False,
             "rpc_show_trailer": False, "show_dlc_in_job_card": True}
 
 
@@ -52,6 +54,7 @@ def load_config():
     # Older configs defaulted to public Discord RPC + public live map;
     # turn both private once, then respect whatever the user chooses
     # in Settings afterwards (the flag records that choice was offered).
+    changed = False
     if not saved.get("live_status_privacy_v1"):
         cfg.update({"discord_rpc": False, "rpc_privacy": "private",
                     "live_map_privacy": "private",
@@ -59,6 +62,15 @@ def load_config():
                     "rpc_button_discord": False,
                     "rpc_show_server": False, "rpc_show_trailer": False,
                     "live_status_privacy_v1": True})
+        changed = True
+    # One-time real-time sync migration: old default was 10 seconds.
+    # Move it to 5 once, then respect the user's Settings choice.
+    if not saved.get("realtime_sync_v1"):
+        if cfg.get("live_map_interval_sec") in (None, 10, "10"):
+            cfg["live_map_interval_sec"] = 5
+        cfg["realtime_sync_v1"] = True
+        changed = True
+    if changed:
         try:
             save_config(cfg)
         except Exception:
@@ -68,6 +80,76 @@ def load_config():
 
 def save_config(cfg):
     json.dump(cfg, open(CONFIG_PATH,"w",encoding="utf-8"), indent=2)
+
+
+PENDING_PATH = os.path.join(BASE, "pending_uploads.json")
+_flush_lock = threading.Lock()
+
+
+def _load_pending():
+    try:
+        data = json.load(open(PENDING_PATH, encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_pending(items):
+    tmp = PENDING_PATH + ".tmp"
+    json.dump(items, open(tmp, "w", encoding="utf-8"),
+              indent=2, ensure_ascii=False)
+    os.replace(tmp, PENDING_PATH)
+
+
+def _pending_key(job):
+    return (job.get("client_job_id") or
+            f"local-{job.get('id')}-{job.get('created_at') or ''}")
+
+
+def queue_pending_job(job):
+    """Queue a completed job for automatic website sync retry."""
+    items = _load_pending()
+    key = _pending_key(job)
+    if any(_pending_key(item) == key for item in items
+           if isinstance(item, dict)):
+        return False
+    items.append(dict(job))
+    _save_pending(items)
+    return True
+
+
+def flush_pending_uploads(cfg, log=print):
+    """Retry queued completed-job uploads. Safe to call repeatedly:
+    the website dedupes by clientJobId, so a lost response cannot
+    create a duplicate job or Discord card."""
+    if cfg.get("auto_upload", True) is False:
+        return 0
+    key = (cfg.get("tracker_api_key") or "").strip()
+    if not key or key.startswith("PASTE"):
+        return 0
+    if not _flush_lock.acquire(blocking=False):
+        return 0
+    try:
+        items = _load_pending()
+        if not items:
+            return 0
+        remaining, synced = [], 0
+        for job in items:
+            if not isinstance(job, dict):
+                continue
+            try:
+                upload_job(job, key, cfg.get("api_base") or DEFAULT_API)
+                synced += 1
+            except Exception:
+                remaining.append(job)
+        _save_pending(remaining)
+        if synced:
+            log(f"Real-time sync: {synced} queued job(s) uploaded "
+                f"to HaulDeck website.")
+        return synced
+    finally:
+        _flush_lock.release()
+
 
 def deliver(job, cfg, log=print):
     job["driver"] = cfg["driver_name"]
@@ -82,8 +164,12 @@ def deliver(job, cfg, log=print):
         try:
             code,out=upload_job(saved,key,cfg.get("api_base") or DEFAULT_API)
             log(f"Uploaded to HaulDeck website (HTTP {code}) job {(out.get('job') or {}).get('id','')}")
-        except Exception as e: log(f"Website upload failed: {e} (job saved locally)")
-    else: log("No tracker API key - job saved locally only (Settings > Desktop tracker on website)")
+        except Exception as e:
+            queue_pending_job(saved)
+            log(f"Website upload failed: {e} (job saved locally and queued for automatic retry)")
+    else:
+        queue_pending_job(saved)
+        log("No tracker API key - job saved locally and queued; it will sync after you add your key")
     url = cfg.get("discord_webhook_url", "").strip()
     if url and not url.startswith("PASTE"):
         try:
@@ -107,6 +193,8 @@ class Tracker:
         self.rpc = None
         self._mileage_cache = (0.0, None)
         self._last_position_at = 0.0
+        self._last_flush_at = 0.0
+        self._server_cache = (0.0, "")
         self.online_label = ""  # e.g. HaulMP, set by auto-detect
         self.installs = {}
         self._speed_warned_at = 0.0
@@ -131,9 +219,16 @@ class Tracker:
             from hauldeck.gameinfo import enrich_snapshot, server_from_processes
             from hauldeck import detect as _detect
             game = snap.get("game") or "ETS2"
-            server = server_from_processes(
-                _detect.list_processes(), self.cfg.get("server_mode", "auto"),
-                self.cfg.get("live_map_server", "") or self.online_label)
+            # tasklist is slow on Windows; scanning it every telemetry
+            # poll starved live speed/fuel updates. Cache for 15s.
+            cached_at, server = self._server_cache
+            if time.time() - cached_at >= 15:
+                server = server_from_processes(
+                    _detect.list_processes(),
+                    self.cfg.get("server_mode", "auto"),
+                    self.cfg.get("live_map_server", "")
+                    or self.online_label)
+                self._server_cache = (time.time(), server)
             enrich_snapshot(snap, self.installs.get(game), server)
             brand = str(snap.get("truck_brand") or "").strip()
             name = str(snap.get("truck_name") or "").strip()
@@ -179,14 +274,14 @@ class Tracker:
         self._last_position_at = 0.0
 
     def _send_position(self, snap, simulator=False, force=False):
-        """Live-map position every 10s (privacy: public/vtc/private/off)."""
+        """Live position + current job sync (default every 5s)."""
         privacy = str(self.cfg.get("live_map_privacy", "private")).lower()
         if privacy not in ("public", "vtc", "private", "off"):
             privacy = "private"
         if privacy == "off" and not force:
             return
         now = time.time()
-        interval = max(int(self.cfg.get("live_map_interval_sec") or 10), 5)
+        interval = max(int(self.cfg.get("live_map_interval_sec") or 5), 5)
         if not force and now - self._last_position_at < interval:
             return
         key = (self.cfg.get("tracker_api_key") or "").strip()
@@ -221,7 +316,31 @@ class Tracker:
             self.on_status(text)
         self.log(text)
 
+    def _check_update_async(self):
+        def run():
+            try:
+                found = check_update(self.cfg.get("api_base") or DEFAULT_API)
+                if found:
+                    latest, url = found
+                    self.log(f"Update available: HaulDeck Tracker "
+                             f"{latest} (you have {TRACKER_VERSION}). "
+                             f"Download: {url}")
+            except Exception:
+                pass  # offline is fine; never block tracking
+        threading.Thread(target=run, daemon=True).start()
+
+    def _flush_pending_async(self):
+        threading.Thread(target=flush_pending_uploads,
+                         args=(self.cfg, self.log), daemon=True).start()
+
     def run(self):
+        auto_install_plugin(self.cfg, self.log)
+        pending = _load_pending()
+        if pending:
+            self.log(f"Real-time sync: {len(pending)} queued job(s) "
+                     f"waiting to upload.")
+        self._flush_pending_async()
+        self._check_update_async()
         from hauldeck.rpc import Rpc
         if self.cfg.get("discord_rpc", False) and \
                 str(self.cfg.get("rpc_privacy", "private")).lower() != "off":
@@ -327,6 +446,8 @@ class Tracker:
         self._status("ETS2 connected - waiting for a job."
                      + (" (HaulMP online)" if self.online_label else ""))
         prev_flags, fuel_start, fines, tolls = None, None, 0, 0
+        low_fuel_warned = False
+        eta_warned_for = None
         job_started, speed_sum, speed_n, speed_max = None, 0.0, 0, 0.0
         while not self.stop_flag.is_set():
             try:
@@ -343,6 +464,24 @@ class Tracker:
                 self._speed_warned_at = time.time()
                 self.log(f"Speed warning: {abs(snap['speed_kmh']):.0f} km/h "
                          f"in a {limit:.0f} km/h limit.")
+            if self.cfg.get("job_alerts", True) and snap.get("sdk_active"):
+                cap = float(snap.get("fuel_capacity_litres") or 0)
+                fuel = float(snap.get("fuel_litres") or 0)
+                if cap > 0 and fuel / cap < 0.15 and not low_fuel_warned:
+                    low_fuel_warned = True
+                    self.log(f"Low fuel warning: {fuel:.0f} L left "
+                             f"({fuel / cap * 100:.0f}%). Plan a fuel stop.")
+                elif cap > 0 and fuel / cap > 0.25:
+                    low_fuel_warned = False
+                eta = float(snap.get("route_time_s") or 0)
+                job_key = (snap.get("city_src"), snap.get("city_dst"),
+                           snap.get("cargo"))
+                if (snap.get("on_job") and 0 < eta <= 600
+                        and eta_warned_for != job_key):
+                    eta_warned_for = job_key
+                    self.log(f"Delivery soon: about "
+                             f"{max(round(eta / 60), 1)} minutes to "
+                             f"{snap.get('city_dst') or 'destination'}.")
             # Game closed? sdk drops + process gone (debounced) -> exit so
             # the watcher can auto-start again on next launch.
             now = time.time()
@@ -359,6 +498,9 @@ class Tracker:
                     break
             if snap.get("sdk_active"):
                 self._send_position(snap)
+            if now - self._last_flush_at >= 30:
+                self._last_flush_at = now
+                self._flush_pending_async()
             flags = snap["flags"]
             if prev_flags is None:
                 prev_flags = flags
@@ -425,7 +567,7 @@ class Tracker:
                 self._status("Job cancelled - not logged.")
                 self.current = None
             prev_flags = flags
-            time.sleep(1)
+            time.sleep(0.25)  # 4 Hz live speed/fuel
         reader.close()
 
 

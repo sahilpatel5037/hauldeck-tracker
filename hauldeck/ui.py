@@ -89,6 +89,8 @@ class TrackerUI:
         self._show("dashboard")
         self._refresh_stats()
         self.log("HaulDeck Tracker ready.")
+        threading.Thread(target=self._auto_install_plugin,
+                         daemon=True).start()
         if self.auto_detect_var.get() and not self.sim_var.get():
             self.log("Auto-detection is on. Tracking and job logging start "
                      "automatically when ETS2 or HaulMP launches. "
@@ -96,8 +98,8 @@ class TrackerUI:
                      "in Settings.")
             threading.Thread(target=self._watch, daemon=True).start()
         else:
-            self.log("Plugin: scs-telemetry.dll must be in ETS2 "
-                     "bin\\win_x64\\plugins (see README)")
+            self.log("Telemetry plugin auto-installs into ETS2/ATS "
+                     "when the tracker starts.")
         self.root.after(1000, self._tick)
 
     # ---------- helpers ----------
@@ -152,9 +154,11 @@ class TrackerUI:
             else "Metric (km/h / km)")
         self.auto_upload_var = tk.BooleanVar(value=bool(cfg.get("auto_upload", True)))
         self.map_interval_var = tk.StringVar(
-            value=str(cfg.get("live_map_interval_sec", 10) or 10))
+            value=str(cfg.get("live_map_interval_sec", 5) or 5))
         self.speed_warn_var = tk.BooleanVar(
             value=bool(cfg.get("speed_limit_warning", True)))
+        self.job_alerts_var = tk.BooleanVar(
+            value=bool(cfg.get("job_alerts", True)))
         self.rpc_server_var = tk.BooleanVar(value=bool(cfg.get("rpc_show_server", False)))
         self.rpc_trailer_var = tk.BooleanVar(value=bool(cfg.get("rpc_show_trailer", False)))
         self.game_info = {}
@@ -283,7 +287,7 @@ class TrackerUI:
         self.start_btn.pack(fill="x", pady=(0, 6))
         self.stop_btn = self._btn(foot, "Stop", self._stop)
         self.stop_btn.pack(fill="x")
-        self._lbl(foot, "Version 1.5  |  hauldeck.pages.dev", 8, False, FAINT,
+        self._lbl(foot, "Version 1.7  |  hauldeck.pages.dev", 8, False, FAINT,
                   SIDEBAR).pack(pady=(10, 0))
 
         # Main column
@@ -770,7 +774,7 @@ class TrackerUI:
                        ).pack(side="left", padx=8)
         row = tk.Frame(s, bg=CARD)
         row.pack(fill="x", pady=(2, 2))
-        self._btn(row, "Install telemetry plugin",
+        self._btn(row, "Install / check telemetry plugin",
                   self._install_plugin).pack(side="left")
         self.plugin_lbl = self._lbl(row, "", 9, False, MUTED, CARD)
         self.plugin_lbl.pack(side="left", padx=10)
@@ -811,6 +815,8 @@ class TrackerUI:
                     self.auto_upload_var).pack(anchor="w")
         self._check(s, "Speed limit warning in activity log",
                     self.speed_warn_var).pack(anchor="w")
+        self._check(s, "Job alerts (low fuel and delivery soon)",
+                    self.job_alerts_var).pack(anchor="w")
         self._field(s, "Live map update interval (seconds, minimum 5)",
                     self.map_interval_var,
                     hint="How often your position is sent while driving.")
@@ -907,6 +913,14 @@ class TrackerUI:
         self.plugin_lbl.config(
             text=text[installed],
             fg=GREEN if installed else MUTED)
+
+    def _auto_install_plugin(self):
+        try:
+            from .installer import auto_install_plugin
+            auto_install_plugin(self.cfg, self.log)
+        except Exception as e:
+            self.log(f"Plugin auto-install failed: {e}")
+        self._ui_call(self._plugin_status)
 
     def _install_plugin(self):
         self._persist(quiet=True)
@@ -1120,13 +1134,14 @@ class TrackerUI:
                         else "metric")
         cfg["auto_upload"] = self.auto_upload_var.get()
         cfg["speed_limit_warning"] = self.speed_warn_var.get()
+        cfg["job_alerts"] = self.job_alerts_var.get()
         cfg["rpc_show_server"] = self.rpc_server_var.get()
         cfg["rpc_show_trailer"] = self.rpc_trailer_var.get()
         try:
             cfg["live_map_interval_sec"] = max(
                 int(float(self.map_interval_var.get() or 10)), 5)
         except ValueError:
-            cfg["live_map_interval_sec"] = 10
+            cfg["live_map_interval_sec"] = 5
         try:
             cfg["fuel_price_per_litre"] = max(
                 float(self.fuel_price_var.get() or 0), 0.0)
@@ -1272,7 +1287,7 @@ class TrackerUI:
             self.status_pill.config(text="●  ETS2 not detected", fg=RED)
         if not snap:
             return
-        speed = float(snap.get("speed_kmh") or 0)
+        speed = abs(float(snap.get("speed_kmh") or 0))
         fuel = float(snap.get("fuel_litres") or 0)
         self._draw_gauge(speed)
         imperial = str(self.cfg.get("units", "metric")).lower() == "imperial"
@@ -1396,8 +1411,13 @@ class TrackerUI:
             self.d_left_sub.config(text="no route")
             self.d_eta.config(text="—")
             self.d_eta_sub.config(text="")
-        self._refresh_stats()
-        if self.current_page == "game":
+        now = time.time()
+        if now - getattr(self, "_last_stats_at", 0) >= 10:
+            self._last_stats_at = now
+            self._refresh_stats()
+        if self.current_page == "game" and \
+                now - getattr(self, "_last_game_at", 0) >= 5:
+            self._last_game_at = now
             self._refresh_game_page()
 
     def run(self):

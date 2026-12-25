@@ -3,13 +3,13 @@
 Automatic ETS2 job logging for https://hauldeck.pages.dev — Every haul. One deck.
 
 ## Install (5 minutes)
-1. Download `HaulDeck-Tracker-v10.zip` from the website Download page and extract it.
-2. **Telemetry plugin (required, one time):** ETS2 does not send data by itself.
-   Download the free open-source `scs-telemetry.dll` (64-bit) from the plugin
-   project page: https://rencloud.github.io/scs-sdk-plugin/
-   Copy it into your ETS2 folder `bin\win_x64\plugins\` (create the `plugins`
-   folder if it does not exist). Steam: right-click ETS2 → Manage → Browse
-   local files to find the folder. Start ETS2 once and accept the plugin
+1. Download `HaulDeck-Tracker.exe` from the website Download page and run it.
+2. **Telemetry plugin (automatic):** the open-source `scs-telemetry.dll`
+   (RenCloud scs-sdk-plugin V.1.12.1, MIT licensed, see
+   THIRD_PARTY_LICENSES.txt) is bundled with the tracker and auto-installs
+   into every detected ETS2/ATS `bin\win_x64\plugins\` folder on first
+   start. An existing plugin is left unchanged. If ETS2 was already
+   running, restart it once after the first install and accept the plugin
    prompt if the game shows one.
 3. **Tracker key:** log in at https://hauldeck.pages.dev → Settings →
    Desktop tracker → Generate tracker key. Copy it (shown once).
@@ -20,9 +20,10 @@ Automatic ETS2 job logging for https://hauldeck.pages.dev — Every haul. One de
    tracking, Discord RPC, live map and job logging start automatically;
    close the game and tracking stops and waits for the next launch.
    Completed deliveries upload to your HaulDeck profile/VTC and post to
-   Discord #job-logs automatically. If ETS2 runs but the telemetry plugin
-   is missing, the tracker says so in the status pill instead of waiting
-   silently. Toggle in Settings → Auto Detection (`auto_detect`).
+   Discord #job-logs automatically. Position and current job sync to the
+   website every 5 seconds; failed job uploads queue and retry
+   automatically. The tracker also checks for updates on start and warns
+   about low fuel and delivery-soon in the activity log. Toggle in Settings → Auto Detection (`auto_detect`).
 5. **Game and DLC page (new in v10):** the tracker detects everything
    automatically - ETS2 and ATS installs (every Steam library), game
    version and Steam build, telemetry plugin status, installed DLC by
@@ -155,7 +156,7 @@ on your PC — never share it; regenerate it in Settings if it leaks.
 ## Live map (HaulDeck own API)
 
 While tracking, the tracker sends your ETS2 position (x/z, heading, speed,
-route, cargo) to `POST /api/tracker/position` every 10 seconds using your
+route, cargo, current-job progress, fuel and damage) to `POST /api/tracker/position` every 5 seconds using your
 tracker key. You appear in amber, first, on the website Live Map while the
 position is fresh (< 2 minutes). Stopping tracking removes you.
 
@@ -164,3 +165,5 @@ Privacy (GUI "Live map privacy" or `live_map_privacy` in config,
 members, `private` = stored but never shown, `off` = nothing sent.
 You only appear on the public Live Map if you choose `public`/`vtc`. Optional `live_map_server` labels your
 server (e.g. "Europe 1"). Simulator mode sends a labelled Simulator position.
+
+Completed jobs that cannot upload (offline, website error, or no tracker key yet) are queued locally and retried automatically. The website dedupes retries by client job ID, so a lost response does not create a duplicate job.

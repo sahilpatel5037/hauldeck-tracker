@@ -6,10 +6,12 @@ scs-telemetry-common.hpp (PLUGIN_REVID 12, zones documented in the header):
 
   Zone 1  offset 0     sdkActive(0), paused(4), time(8, u64)...
   Zone 2  offset 40    uints: plannedDistanceKm(100), job times(440..)
-  Zone 4  offset 700   floats: cargoMass(748), speed(964), fuel(1016),
-                       odometer(1072), routeDistance(1076),
-                       jobDeliveredCargoDamage(1472),
-                       jobDeliveredDistanceKm(1476), cargoDamage(1484)
+  Zone 4  offset 700   floats: cargoMass(748), speed(948), fuel(1000),
+                       odometer(1056), routeDistance(1060),
+                       jobDeliveredCargoDamage(1456),
+                       jobDeliveredDistanceKm(1460), cargoDamage(1468)
+                       (verified field-by-field against the V.1.12.1
+                       scs-telemetry-common.hpp struct layout)
   Zone 5  offset 1500  bools: isCargoLoaded(1564)
   Zone 9  offset 2300  strings (64 bytes each): truckBrand(2364),
                        truckName(2492), cargo(2620), cityDst(2748),
@@ -41,15 +43,15 @@ OFF = {
     "job_delivered_delivery_time": 440,
     "job_starting_time": 444, "job_finished_time": 448,
     "cargo_mass": 748,
-    "speed_ms": 964, "engine_rpm": 968, "cruise_speed_ms": 1004,
-    "fuel": 1016, "fuel_avg_consumption": 1020, "fuel_range": 1024,
-    "adblue": 1028, "wear_engine": 1052, "wear_transmission": 1056,
-    "wear_cabin": 1060, "wear_chassis": 1064, "wear_wheels": 1068,
-    "speed_limit_ms": 1084,
-    "odometer": 1072, "route_distance_m": 1076, "route_time_s": 1080,
-    "job_delivered_cargo_damage": 1472,
-    "job_delivered_distance_km": 1476,
-    "cargo_damage": 1484,
+    "speed_ms": 948, "engine_rpm": 952, "cruise_speed_ms": 988,
+    "fuel": 1000, "fuel_avg_consumption": 1004, "fuel_range": 1008,
+    "adblue": 1012, "wear_engine": 1036, "wear_transmission": 1040,
+    "wear_cabin": 1044, "wear_chassis": 1048, "wear_wheels": 1052,
+    "speed_limit_ms": 1068,
+    "odometer": 1056, "route_distance_m": 1060, "route_time_s": 1064,
+    "job_delivered_cargo_damage": 1456,
+    "job_delivered_distance_km": 1460,
+    "cargo_damage": 1468,
     "is_cargo_loaded": 1564, "special_job": 1565, "park_brake": 1566,
     "motor_brake": 1567, "fuel_warning": 1570, "electric": 1575,
     "engine_on": 1576, "wipers": 1577, "lights_parking": 1582,
@@ -83,7 +85,10 @@ def _s(buf, off, size=STRING_SIZE):
 
 
 def _f(buf, off):
-    return struct.unpack_from("<f", buf, off)[0]
+    value = struct.unpack_from("<f", buf, off)[0]
+    # Shared memory can briefly hold NaN/inf while the game loads;
+    # never let that reach the UI, RPC or website sync.
+    return value if value == value and abs(value) != float("inf") else 0.0
 
 
 def _u(buf, off):

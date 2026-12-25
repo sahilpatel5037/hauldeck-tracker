@@ -29,7 +29,7 @@
   "server_mode": "auto",
   "units": "metric",
   "auto_upload": true,
-  "live_map_interval_sec": 10,
+  "live_map_interval_sec": 5,
   "speed_limit_warning": true,
   "rpc_show_server": false,
   "rpc_show_trailer": false,

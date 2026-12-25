@@ -53,7 +53,7 @@ struct.pack_into("<I", buf, 44, 1); struct.pack_into("<I", buf, 48, 50)
 struct.pack_into("<I", buf, 52, 1)       # ETS2
 struct.pack_into("<I", buf, 96, 1)       # unit count
 struct.pack_into("<f", buf, 704, 700)    # fuel capacity
-struct.pack_into("<f", buf, 1084, 25)    # speed limit m/s = 90 km/h
+struct.pack_into("<f", buf, 1068, 25)    # speed limit m/s = 90 km/h
 for off, text in [(2300, "scania"), (2364, "Scania"), (2428, "scania.s"),
                   (2492, "S"), (2556, "electronics"), (2620, "Electronics"),
                   (2940, "prague"), (3004, "Prague"), (2684, "vienna"),
