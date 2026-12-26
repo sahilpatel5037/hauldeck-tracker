@@ -127,13 +127,29 @@ above — it is the same tracker code.
 - It reads ETS2 telemetry shared memory, saves jobs locally, and uploads
   only to `hauldeck.pages.dev` with your tracker key (plus your optional
   Discord webhook / Rich Presence). No keylogging, no screen capture.
-- **SmartScreen warning:** the exe/installer are not code-signed yet.
-  Code signing needs a paid certificate, so Windows may show
+- **SmartScreen warning:** the exe/installer are not code-signed yet,
+  so Windows may show
   "Windows protected your PC" on first run (More info → Run anyway).
   That warning means "unknown publisher", not "virus found" — but only
   run builds whose SHA256 matches the published `SHA256SUMS.txt`, and
   feel free to scan the file with Windows Defender / VirusTotal first.
   We will not fake a publisher name to hide the warning.
+
+## Code signing policy
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+HaulDeck Tracker is open source (MIT, see LICENSE) and built automatically
+by GitHub Actions from this public repository. Only binaries built by that
+CI from this source are submitted for signing and published on
+hauldeck.pages.dev; locally built binaries are never distributed.
+
+- Committers and reviewers: repository owner (sole maintainer)
+- Approvers: repository owner
+
+Privacy policy: this program transfers data only to hauldeck.pages.dev
+using the tracker key the user enters, and optionally to a Discord webhook
+or Discord Rich Presence if the user enables them. It does not transfer
+any other information to other networked systems.
 - Verify a download: `certutil -hashfile HaulDeck-Tracker-Setup.exe SHA256`
   and compare with `SHA256SUMS.txt`.
 
