@@ -136,7 +136,7 @@ above — it is the same tracker code.
   We will not fake a publisher name to hide the warning.
 
 ## Code signing policy
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+Code signing is planned as the project grows; releases are built in public on GitHub Actions with published SHA256 checksums.
 
 HaulDeck Tracker is open source (MIT, see LICENSE) and built automatically
 by GitHub Actions from this public repository. Only binaries built by that
