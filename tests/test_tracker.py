@@ -454,7 +454,7 @@ with tempfile.TemporaryDirectory() as _td:
     assert _ok and "already installed" in _msg, _msg
     assert open(_dest, "rb").read() == b"existing-plugin"
 from hauldeck.client import check_update, TRACKER_VERSION
-assert TRACKER_VERSION == "1.7"
+assert TRACKER_VERSION == "1.8"
 class _Resp:
     def __enter__(self): return self
     def __exit__(self, *a): return False
@@ -465,3 +465,10 @@ assert check_update(opener=lambda req, timeout=10: _Resp()) == \
     ("9.9", "https://example.test/x.exe")
 print("PASS 13 bundled SCS plugin auto-install (hash verified, existing "
       "plugin kept) + update check")
+
+# 14) RPC buttons on by default + one-time migration
+import main as _main
+_cfg = _main.load_config()
+assert _cfg["rpc_button_website"] is True
+assert _cfg["rpc_button_discord"] is True
+print("PASS 14 RPC website/Discord buttons on")

@@ -118,8 +118,8 @@ class TrackerUI:
         self.live_var = tk.StringVar(value=labels.get(
             str(cfg.get("live_map_privacy", "private")).lower(), "Private"))
         self.live_server_var = tk.StringVar(value=cfg.get("live_map_server", ""))
-        self.btn_web_var = tk.BooleanVar(value=bool(cfg.get("rpc_button_website", False)))
-        self.btn_disc_var = tk.BooleanVar(value=bool(cfg.get("rpc_button_discord", False)))
+        self.btn_web_var = tk.BooleanVar(value=bool(cfg.get("rpc_button_website", True)))
+        self.btn_disc_var = tk.BooleanVar(value=bool(cfg.get("rpc_button_discord", True)))
         self.party_cur_var = tk.StringVar(value=str(cfg.get("party_current", 0) or 0))
         self.party_max_var = tk.StringVar(value=str(cfg.get("party_max", 0) or 0))
         self.driver_var = tk.StringVar(value=cfg.get("driver_name", ""))
@@ -287,7 +287,7 @@ class TrackerUI:
         self.start_btn.pack(fill="x", pady=(0, 6))
         self.stop_btn = self._btn(foot, "Stop", self._stop)
         self.stop_btn.pack(fill="x")
-        self._lbl(foot, "Version 1.7  |  hauldeck.pages.dev", 8, False, FAINT,
+        self._lbl(foot, "Version 1.8  |  hauldeck.pages.dev", 8, False, FAINT,
                   SIDEBAR).pack(pady=(10, 0))
 
         # Main column
@@ -1355,12 +1355,16 @@ class TrackerUI:
                                if imperial else f"{left:,.0f} km")
             self.d_left_sub.config(text=f"to {dst}")
             eta_s = float(snap.get("route_time_s") or 0)
+            if eta_s <= 0 and speed > 5 and left > 0:
+                eta_s = left / speed * 3600
             if eta_s > 0:
-                self.d_eta.config(text=_fmt_eta(eta_s))
-                self.d_eta_sub.config(text="route estimate")
-            elif speed > 5 and left > 0:
-                self.d_eta.config(text=_fmt_eta(left / speed * 3600))
-                self.d_eta_sub.config(text="at current speed")
+                clock = time.strftime("%H:%M",
+                                      time.localtime(time.time() + eta_s))
+                self.d_eta.config(text=clock)
+                self.d_eta_sub.config(
+                    text=f"delivery time • {_fmt_eta(eta_s)} left")
+            elif False:
+                pass
             else:
                 self.d_eta.config(text="—")
                 self.d_eta_sub.config(text="estimated")
@@ -1373,7 +1377,8 @@ class TrackerUI:
             self.j["income"].config(text=f"€{income:,.0f}" if income else "—")
             self.j["planned"].config(text=f"{planned:,.0f} km")
             self.j["left"].config(text=f"{left:,.0f} km")
-            self.j["eta"].config(text=_fmt_eta(eta_s if eta_s > 0 else (left / speed * 3600 if speed > 5 and left > 0 else 0)))
+            _eta = eta_s if eta_s > 0 else (left / speed * 3600 if speed > 5 and left > 0 else 0)
+            self.j["eta"].config(text=(time.strftime("%H:%M", time.localtime(time.time() + _eta)) + f" ({_fmt_eta(_eta)} left)") if _eta > 0 else "—")
             self.j["damage"].config(
                 text=f"{float(snap.get('cargo_damage') or 0) * 100:.1f}%")
             self.j["fuel"].config(text=f"{fuel:,.0f} L")

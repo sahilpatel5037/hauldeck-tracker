@@ -58,8 +58,8 @@ def load_config():
     if not saved.get("live_status_privacy_v1"):
         cfg.update({"discord_rpc": False, "rpc_privacy": "private",
                     "live_map_privacy": "private",
-                    "rpc_button_website": False,
-                    "rpc_button_discord": False,
+                    "rpc_button_website": True,
+                    "rpc_button_discord": True,
                     "rpc_show_server": False, "rpc_show_trailer": False,
                     "live_status_privacy_v1": True})
         changed = True
@@ -69,6 +69,13 @@ def load_config():
         if cfg.get("live_map_interval_sec") in (None, 10, "10"):
             cfg["live_map_interval_sec"] = 5
         cfg["realtime_sync_v1"] = True
+        changed = True
+    # One-time RPC buttons migration: buttons were off by default and
+    # never showed on Discord. Turn both on once, then respect choice.
+    if not saved.get("rpc_buttons_v1"):
+        cfg["rpc_button_website"] = True
+        cfg["rpc_button_discord"] = True
+        cfg["rpc_buttons_v1"] = True
         changed = True
     if changed:
         try:

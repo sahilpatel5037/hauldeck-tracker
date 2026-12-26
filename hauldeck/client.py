@@ -91,7 +91,7 @@ def upload_position(snap, api_key, api_base=DEFAULT_API, privacy="private",
         raise RuntimeError(f"Position upload failed HTTP {e.code}: {msg}") from e
 
 
-TRACKER_VERSION = "1.7"
+TRACKER_VERSION = "1.8"
 
 def _version_tuple(v):
     parts = []
